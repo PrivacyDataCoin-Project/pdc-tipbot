@@ -142,7 +142,14 @@ class Database:
         self.path = path
         self._lock = threading.RLock()
         path.parent.mkdir(parents=True, exist_ok=True)
+        # WAL mode is a persistent database-level setting: set it once here
+        # instead of on every connect() (each call used to take locks just to
+        # re-apply a mode that never changes).
         with self.connect() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
+            # NORMAL under WAL is crash-safe (durable across app crashes, only
+            # vulnerable to power loss) and removes an fsync per commit.
+            conn.execute("PRAGMA synchronous = NORMAL")
             conn.executescript(SCHEMA)
 
     @contextmanager
@@ -150,8 +157,8 @@ class Database:
         with self._lock:
             conn = sqlite3.connect(self.path, timeout=30, isolation_level=None)
             conn.row_factory = sqlite3.Row
+            # foreign_keys is a per-connection setting and must stay here.
             conn.execute("PRAGMA foreign_keys = ON")
-            conn.execute("PRAGMA journal_mode = WAL")
             try:
                 yield conn
             finally:

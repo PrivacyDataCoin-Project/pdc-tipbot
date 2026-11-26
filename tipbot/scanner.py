@@ -10,7 +10,7 @@ from typing import Awaitable, Callable, Optional
 from tipbot.amounts import format_amount
 from tipbot.config import Settings
 from tipbot.db import Database, UserRow
-from tipbot.wallet import WalletClient, WalletError
+from tipbot.wallet import Payment, WalletClient, WalletError
 
 logger = logging.getLogger("pdc-tipbot.scanner")
 
@@ -139,8 +139,6 @@ class DepositScanner:
         Wallet RPC hides block_height=0 rows when min_block_height > 0, so a
         pure watermark scan would miss unconfirmed deposits until they confirm.
         """
-        from tipbot.wallet import Payment
-
         by_key: dict[tuple[str, str], Payment] = {}
         for mh in {0, max(0, min_height)}:
             for pay in self.wallet.get_bulk_payments(
@@ -190,8 +188,16 @@ class DepositScanner:
         events: list[DepositEvent] = []
         required = max(1, int(self.settings.deposit_min_confirmations))
 
+        # Cache user lookups per payment_id: several payments can belong to
+        # the same user, and each lookup previously opened its own DB
+        # connection. Iteration order over `payments` is preserved.
+        user_cache: dict[str, Optional[UserRow]] = {}
         for pay in payments:
-            user = self.db.get_user_by_payment_id(pay.payment_id)
+            if pay.payment_id not in user_cache:
+                user_cache[pay.payment_id] = self.db.get_user_by_payment_id(
+                    pay.payment_id
+                )
+            user = user_cache[pay.payment_id]
             if not user or pay.amount <= 0:
                 continue
 

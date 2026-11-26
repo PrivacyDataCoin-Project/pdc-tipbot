@@ -246,12 +246,15 @@ class TipService:
             )
 
         lines: list[str] = ["=== TipBot totalbalance (admin) ==="]
+        # Reuse the wallet total below for the solvency check instead of
+        # issuing a second get_balance RPC round trip.
+        hot_total: Optional[int] = None
         if self.wallet.enabled:
             try:
-                total = self.wallet.get_balance_native()
+                hot_total = self.wallet.get_balance_native()
                 unlocked = self.wallet.get_unlocked_native()
                 lines.append(
-                    f"Hot wallet total: {format_amount(total)} PDC"
+                    f"Hot wallet total: {format_amount(hot_total)} PDC"
                 )
                 lines.append(
                     f"Hot wallet unlocked: {format_amount(unlocked)} PDC"
@@ -271,11 +274,12 @@ class TipService:
             )
         if self.wallet.enabled:
             try:
-                hot = self.wallet.get_balance_native()
-                if liabilities > hot:
+                if hot_total is None:
+                    hot_total = self.wallet.get_balance_native()
+                if liabilities > hot_total:
                     lines.append(
                         f"SOLVENCY FAIL: liabilities exceed hot wallet by "
-                        f"{format_amount(liabilities - hot)} PDC"
+                        f"{format_amount(liabilities - hot_total)} PDC"
                     )
             except WalletError:
                 pass
