@@ -40,6 +40,8 @@ cp .env.example .env
 
 Edit `.env` (see [Configuration](#configuration)). Leave `WALLET_RPC_URL` empty for **dry-run** (ledger + bots only, no chain I/O).
 
+Remote `WALLET_RPC_URL` endpoints require HTTPS with a normally trusted certificate; HTTP is allowed only on loopback. Redirects are rejected.
+
 ```bash
 python -m tipbot
 PYTHONPATH=. pytest

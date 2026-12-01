@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+import ipaddress
 import secrets
 from dataclasses import dataclass
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 import requests
 
@@ -16,6 +18,25 @@ logger = logging.getLogger("pdc-tipbot.wallet")
 
 class WalletError(RuntimeError):
     pass
+
+
+def _validate_wallet_rpc_url(url: str) -> None:
+    try:
+        parsed = urlsplit(url)
+        host = parsed.hostname
+        port = parsed.port
+        if (not host or parsed.username is not None or parsed.password is not None
+                or any(c.isspace() or ord(c) < 32 for c in url)
+                or (port is not None and not 1 <= port <= 65535)):
+            raise ValueError
+        try:
+            loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            loopback = host.lower() == "localhost"
+        if parsed.scheme != "https" and not (parsed.scheme == "http" and loopback):
+            raise ValueError
+    except ValueError:
+        raise WalletError("wallet RPC requires HTTPS except on loopback") from None
 
 
 @dataclass
@@ -31,6 +52,8 @@ class WalletClient:
     """Talks to simplewallet RPC. Dry-run when URL is empty."""
 
     def __init__(self, settings: Settings) -> None:
+        if settings.wallet_rpc_url:
+            _validate_wallet_rpc_url(settings.wallet_rpc_url)
         self.settings = settings
         self._session = requests.Session()
         self._dry_address = "pdcDRYRUNADDRESSPLACEHOLDER000000000000000000000000000000000000000000000000000000000"
@@ -52,7 +75,10 @@ class WalletClient:
                 json=payload,
                 auth=auth,
                 timeout=60,
+                allow_redirects=False,
             )
+            if 300 <= resp.status_code < 400:
+                raise WalletError("wallet RPC redirects are not allowed")
             resp.raise_for_status()
             data = resp.json()
         except requests.RequestException as exc:
