@@ -29,6 +29,7 @@ Claims outside the allowlist are rejected. Funding and info may be used in DMs.
   - plain chat messages in the rain chat/room
   - other tipbot commands there (`/tip`, `/help`, …) — **not** `/rain` itself
 - **Inactive denial:** public channel/room reply that the user has never been active; admins also get a DM when resolvable from `ADMIN_*`.
+- **Policy (also in `/help`):** fake accounts, inactive accounts, or accounts without confirmed channel reputation do not receive rain and will be removed from the channel.
 - **Telegram vs Matrix:** separate ledger identities → separate cooldowns and activity counters.
 - **Paused:** admin pause blocks claims only (funding still allowed).
 

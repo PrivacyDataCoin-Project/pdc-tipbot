@@ -42,6 +42,10 @@ def help_text(platform: str = "telegram") -> str:
         "",
         "Tips and giveaways between users are instant (off-chain ledger).",
         "Deposits and withdrawals are on-chain via the hot wallet.",
+        "",
+        "Rain policy: fake accounts, inactive accounts, or accounts without "
+        "confirmed channel reputation will not receive rain and will be "
+        "removed from the channel.",
     ]
     if platform == "matrix":
         lines.append(
@@ -921,15 +925,19 @@ class TipService:
                 public = (
                     f"{who} has never been active in this channel "
                     f"(no prior chat — only /rain does not count).\n"
-                    f"Rain claim denied. Participate in the channel first, "
-                    f"then try {p}rain again."
+                    f"Rain claim denied. Fake or inactive accounts without "
+                    f"confirmed reputation do not receive rain and will be "
+                    f"removed from the channel.\n"
+                    f"Participate in the channel first, then try {p}rain again."
                 )
                 if platform == "matrix":
                     public = (
                         f"{who} has never been active in this room "
                         f"(no prior chat — only !rain / /rain does not count).\n"
-                        f"Rain claim denied. Participate in the room first, "
-                        f"then try {p}rain again."
+                        f"Rain claim denied. Fake or inactive accounts without "
+                        f"confirmed reputation do not receive rain and will be "
+                        f"removed from the room.\n"
+                        f"Participate in the room first, then try {p}rain again."
                     )
                 admin_text = (
                     f"Rain blocked (inactive): {who} "
