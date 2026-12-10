@@ -90,6 +90,31 @@ class TipService:
         self.db = db
         self.wallet = wallet
 
+    def note_chat_activity(
+        self, platform: str, chat_id: str, platform_user_id: str
+    ) -> int:
+        """Record a non-rain message in a rain-allowlisted chat."""
+        if not chat_id or not platform_user_id:
+            return 0
+        if not self.settings.rain_chat_allowed(platform, chat_id):
+            return 0
+        return self.db.record_chat_activity(platform, chat_id, platform_user_id)
+
+    def _admin_rain_notifies(self, text: str) -> list[tuple[str, str, str]]:
+        """DM configured admins about inactive rain attempts."""
+        out: list[tuple[str, str, str]] = []
+        for uname in self.settings.admin_telegram_usernames:
+            found = self.db.find_user_by_display("telegram", uname)
+            if found and found.platform_user_id.isdigit():
+                out.append(("telegram", found.platform_user_id, text))
+        for mxid in self.settings.admin_matrix_user_ids:
+            found = self.db.get_user("matrix", mxid) or self.db.find_user_by_display(
+                "matrix", mxid
+            )
+            if found:
+                out.append(("matrix", found.platform_user_id, text))
+        return out
+
     def ensure_user(
         self, platform: str, platform_user_id: str, display_name: str = ""
     ) -> UserRow:
@@ -143,6 +168,17 @@ class TipService:
     ) -> CommandResult:
         cmd = command.lower().lstrip("!/")
         user = self.ensure_user(platform, platform_user_id, display_name)
+
+        # Non-rain tipbot use in an allowlisted rain chat counts as activity
+        # (plain chat messages are recorded by platform adapters).
+        if (
+            cmd != "rain"
+            and chat_id
+            and not is_private
+            and not is_bot
+            and self.settings.rain_chat_allowed(platform, chat_id)
+        ):
+            self.note_chat_activity(platform, chat_id, platform_user_id)
 
         p = _cmd_prefix(platform)
         if cmd in ("start", "register"):
@@ -744,6 +780,7 @@ class TipService:
                 is_private=is_private,
                 chat_id=chat_id,
                 is_bot=is_bot,
+                display_name=display_name,
             )
         # Bare /rain or unknown → claim (unless looks like amount for fund typo)
         if not args:
@@ -753,6 +790,7 @@ class TipService:
                 is_private=is_private,
                 chat_id=chat_id,
                 is_bot=is_bot,
+                display_name=display_name,
             )
         return CommandResult(
             f"Usage:\n"
@@ -855,6 +893,7 @@ class TipService:
         is_private: bool,
         chat_id: str,
         is_bot: bool,
+        display_name: str = "",
     ) -> CommandResult:
         p = _cmd_prefix(platform)
         if is_bot:
@@ -871,6 +910,52 @@ class TipService:
                 f"Claim rain only in {where}.\n"
                 f"Use {p}rain info for pool status (DM ok)."
             )
+
+        who = (display_name or user.display_name or user.platform_user_id).strip()
+        if self.settings.rain_require_chat_activity:
+            need = self.settings.rain_min_chat_messages
+            have = self.db.chat_activity_count(
+                platform, chat_id, user.platform_user_id
+            )
+            if have < need:
+                public = (
+                    f"{who} has never been active in this channel "
+                    f"(no prior chat — only /rain does not count).\n"
+                    f"Rain claim denied. Participate in the channel first, "
+                    f"then try {p}rain again."
+                )
+                if platform == "matrix":
+                    public = (
+                        f"{who} has never been active in this room "
+                        f"(no prior chat — only !rain / /rain does not count).\n"
+                        f"Rain claim denied. Participate in the room first, "
+                        f"then try {p}rain again."
+                    )
+                admin_text = (
+                    f"Rain blocked (inactive): {who} "
+                    f"({platform}:{user.platform_user_id}) chat={chat_id} "
+                    f"activity={have}/{need}"
+                )
+                logger.info(
+                    "rain claim denied inactive user=%s platform=%s chat=%s "
+                    "activity=%s/%s",
+                    user.platform_user_id,
+                    platform,
+                    chat_id,
+                    have,
+                    need,
+                )
+                return CommandResult(
+                    public,
+                    tip_telegram_id=(
+                        user.platform_user_id
+                        if platform == "telegram" and user.platform_user_id.isdigit()
+                        else None
+                    ),
+                    tip_display_name=who if platform == "telegram" else None,
+                    extra_notifies=self._admin_rain_notifies(admin_text),
+                )
+
         rain = self.ensure_rain_pool()
         amount, err = self._rain_claim_preview(rain.balance_atomic)
         if amount is None:

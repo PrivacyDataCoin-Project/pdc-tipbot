@@ -315,15 +315,25 @@ class MatrixBot:
             return
 
         body = (event.body or "").strip()
-        parsed = self._parse_command(body)
-        if not parsed:
-            return
-        cmd, args = parsed
-
         is_private = self._is_dm(room)
         display = room.user_name(event.sender) or event.sender
         member = room.users.get(event.sender)
         is_bot = bool(getattr(member, "bot", False) or getattr(member, "is_bot", False))
+
+        parsed = self._parse_command(body)
+        # Plain room chat counts as activity; tipbot commands are recorded in TipService.
+        if (
+            not parsed
+            and not is_bot
+            and not is_private
+            and self.settings.rain_chat_allowed("matrix", room.room_id)
+        ):
+            self.service.note_chat_activity("matrix", room.room_id, event.sender)
+            return
+
+        if not parsed:
+            return
+        cmd, args = parsed
 
         # Remember DM mapping when user messages us privately.
         if is_private:

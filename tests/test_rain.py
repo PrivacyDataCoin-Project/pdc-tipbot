@@ -77,6 +77,9 @@ def test_rain_fund_and_claim(tmp_path: Path, monkeypatch) -> None:
     rain = svc.db.get_rain_user()
     assert rain and rain.balance_atomic == 5 * ATOMIC
 
+    # Bob must have prior channel activity before claiming.
+    svc.note_chat_activity("telegram", TG_CHAT, "2")
+
     claimed = svc.handle(
         "telegram",
         "2",
@@ -102,6 +105,44 @@ def test_rain_fund_and_claim(tmp_path: Path, monkeypatch) -> None:
         chat_id=TG_CHAT,
     )
     assert "Already claimed" in again.text or "24h" in again.text
+
+
+def test_rain_rejects_inactive_and_notifies(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("ADMIN_TELEGRAM_USERNAMES", "alice")
+    svc = _service(tmp_path, monkeypatch)
+    a = svc.ensure_user("telegram", "1", "@alice")
+    assert svc.db.credit_deposit(a.id, a.payment_id, "txr_inactive", 5 * ATOMIC, 10)
+    svc.handle("telegram", "1", "@alice", "rain", ["fund", "2"], is_private=True)
+
+    denied = svc.handle(
+        "telegram",
+        "99",
+        "@leecher",
+        "rain",
+        [],
+        is_private=False,
+        chat_id=TG_CHAT,
+    )
+    assert "never been active" in denied.text.lower()
+    assert "denied" in denied.text.lower()
+    assert denied.tip_telegram_id == "99"
+    assert denied.extra_notifies
+    assert denied.extra_notifies[0][0] == "telegram"
+    assert denied.extra_notifies[0][1] == "1"
+    assert "Rain blocked" in denied.extra_notifies[0][2]
+
+    # After chatting, claim succeeds.
+    svc.note_chat_activity("telegram", TG_CHAT, "99")
+    ok = svc.handle(
+        "telegram",
+        "99",
+        "@leecher",
+        "rain",
+        [],
+        is_private=False,
+        chat_id=TG_CHAT,
+    )
+    assert "Rain claimed" in ok.text
 
 
 def test_rain_rejects_wrong_chat_and_bots(tmp_path: Path, monkeypatch) -> None:
@@ -133,6 +174,7 @@ def test_rain_rejects_wrong_chat_and_bots(tmp_path: Path, monkeypatch) -> None:
     )
     assert "Bot" in bot.text
 
+    svc.note_chat_activity("matrix", MX_ROOM, "@bob:privacydatacoin.com")
     mx_ok = svc.handle(
         "matrix",
         "@bob:privacydatacoin.com",

@@ -100,7 +100,7 @@ Copy `.env.example` → `.env`. All secrets stay empty in the example file.
 | Area | Important variables |
 |---|---|
 | Platforms | `TELEGRAM_TOKEN`, `MATRIX_*` |
-| Wallet | `WALLET_RPC_URL`, `DAEMON_RPC_URL`, `PDC_ASSET_ID`, fees / confirmations |
+| Wallet | `WALLET_RPC_URL` (HTTP), `DAEMON_TRANSPORT`/`DAEMON_ZMQ_RPC` (default ZMQ), `DAEMON_RPC_URL` (HTTP fallback), fees / confirmations |
 | Policy | `MIN_TIP_ATOMIC`, `DAILY_WITHDRAW_LIMIT_ATOMIC`, admin usernames |
 | Rain | `RAIN_*` (enable, chat/room allowlists, claim bounds, cooldown) |
 
@@ -127,7 +127,8 @@ tipbot/
   app.py                 # asyncio orchestrator + payout recovery
   service.py             # shared command logic
   db.py                  # SQLite ledger, giveaways, rain, payouts
-  wallet.py              # JSON-RPC client
+  wallet.py              # simplewallet HTTP JSON-RPC client
+  daemon_rpc.py          # pdcd JSON-RPC over ZMQ (alias, getinfo)
   scanner.py             # deposit poller (mempool → unlock → credit)
   platforms/
     telegram_app.py

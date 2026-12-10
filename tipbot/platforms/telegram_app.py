@@ -61,8 +61,29 @@ class TelegramBot:
             )
         )
         app.add_handler(CallbackQueryHandler(self._on_callback, pattern=r"^ga_"))
+        # Plain chat in rain-allowlisted groups (anti-leech activity tracking).
+        app.add_handler(
+            MessageHandler(
+                filters.ChatType.GROUPS & filters.TEXT & ~filters.COMMAND,
+                self._on_group_chat_activity,
+            ),
+            group=1,
+        )
         self.app = app
         return app
+
+    async def _on_group_chat_activity(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        if not update.effective_user or not update.effective_chat:
+            return
+        user = update.effective_user
+        if user.is_bot:
+            return
+        chat_id = str(update.effective_chat.id)
+        if not self.settings.rain_chat_allowed("telegram", chat_id):
+            return
+        self.service.note_chat_activity("telegram", chat_id, str(user.id))
 
     async def start(self) -> Application:
         app = self.build()
@@ -197,6 +218,27 @@ class TelegramBot:
                 f'Tipped <a href="tg://user?id={result.tip_telegram_id}">{who}</a> '
                 f"with {amount_part}{suffix}"
             )
+            parse_mode = ParseMode.HTML
+        # Rain inactive denial: mention the claimer so the channel sees who was blocked.
+        elif (
+            cmd == "rain"
+            and result.tip_telegram_id
+            and result.tip_telegram_id.isdigit()
+            and result.tip_display_name
+            and "never been active" in result.text.lower()
+        ):
+            who = escape(result.tip_display_name)
+            rest = escape(result.text)
+            # Prefer linked mention instead of plain leading display name.
+            if result.text.startswith(result.tip_display_name):
+                rest = escape(result.text[len(result.tip_display_name) :].lstrip())
+                send_text = (
+                    f'<a href="tg://user?id={result.tip_telegram_id}">{who}</a> {rest}'
+                )
+            else:
+                send_text = (
+                    f'<a href="tg://user?id={result.tip_telegram_id}">{who}</a>\n{rest}'
+                )
             parse_mode = ParseMode.HTML
 
         public_chat = chat is not None and chat.type != ChatType.PRIVATE
