@@ -57,6 +57,16 @@ class Settings:
             "/"
         )
     )
+    # Daemon JSON-RPC: zmq (default) or http. Wallet→daemon ZMQ is configured in
+    # simplewallet (--daemon-transport=zmq); tipbot→wallet stays HTTP RPC.
+    daemon_transport: str = field(
+        default_factory=lambda: _env("DAEMON_TRANSPORT", "zmq").strip().lower() or "zmq"
+    )
+    daemon_zmq_rpc: str = field(
+        default_factory=lambda: _env(
+            "DAEMON_ZMQ_RPC", "tcp://127.0.0.1:19112"
+        ).strip()
+    )
     pdc_asset_id: str = field(
         default_factory=lambda: _env(
             "PDC_ASSET_ID",
@@ -110,6 +120,14 @@ class Settings:
     rain_cooldown_sec: int = field(
         default_factory=lambda: _env_int("RAIN_COOLDOWN_SEC", 86_400)
     )
+    # Require prior non-rain messages in the allowlisted chat before /rain claim.
+    rain_require_chat_activity: bool = field(
+        default_factory=lambda: _env("RAIN_REQUIRE_CHAT_ACTIVITY", "1").lower()
+        not in ("0", "false", "no", "off")
+    )
+    rain_min_chat_messages: int = field(
+        default_factory=lambda: max(1, _env_int("RAIN_MIN_CHAT_MESSAGES", 1))
+    )
 
     def __post_init__(self) -> None:
         rooms = tuple(
@@ -143,6 +161,10 @@ class Settings:
             for r in _env("RAIN_MATRIX_ROOM_IDS", "").split(",")
             if r.strip()
         )
+        transport = (self.daemon_transport or "zmq").strip().lower()
+        if transport not in ("zmq", "http"):
+            transport = "zmq"
+        object.__setattr__(self, "daemon_transport", transport)
         object.__setattr__(self, "matrix_allowed_rooms", rooms)
         object.__setattr__(self, "matrix_command_prefixes", prefixes)
         # Keep explicit constructor values (tests); otherwise take env.

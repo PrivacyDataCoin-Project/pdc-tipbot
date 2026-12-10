@@ -12,9 +12,14 @@ Telegram / Matrix adapters
         │
         ├── SQLite ledger (users, balances, giveaways, rain, payouts)
         │
-        ├── WalletClient ──► simplewallet JSON-RPC (hot wallet)
+        ├── WalletClient ──► simplewallet HTTP JSON-RPC :19225 (hot wallet)
+        │       │
+        │       └── DaemonRpcClient ──► pdcd ZMQ REP :19112 (alias, getinfo)
         │
-        └── DepositScanner ──► get_bulk_payments + daemon height
+        └── DepositScanner ──► get_bulk_payments + daemon height (ZMQ)
+
+simplewallet itself talks to pdcd over ZMQ (--daemon-transport=zmq).
+Tipbot→wallet stays HTTP; simplewallet has no ZMQ wallet-ops API for apps.
 ```
 
 Business logic lives in `tipbot/service.py` so Telegram and Matrix stay thin adapters.

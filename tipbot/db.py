@@ -89,11 +89,24 @@ CREATE TABLE IF NOT EXISTS rain_claims (
     claimed_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Non-rain messages in rain-allowlisted chats (anti-leech / activity gate).
+CREATE TABLE IF NOT EXISTS chat_activity (
+    platform TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    platform_user_id TEXT NOT NULL,
+    message_count INTEGER NOT NULL DEFAULT 0 CHECK (message_count >= 0),
+    first_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+    last_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (platform, chat_id, platform_user_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_ledger_user ON ledger(user_id);
 CREATE INDEX IF NOT EXISTS idx_users_payment ON users(payment_id);
 CREATE INDEX IF NOT EXISTS idx_giveaways_open ON giveaways(status, platform, chat_id);
 CREATE INDEX IF NOT EXISTS idx_payouts_open ON payouts(status);
 CREATE INDEX IF NOT EXISTS idx_rain_claims_user_time ON rain_claims(user_id, claimed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_chat_activity_lookup
+    ON chat_activity(platform, chat_id, platform_user_id);
 """
 
 RAIN_PLATFORM = "system"
@@ -731,6 +744,43 @@ class Database:
                 (user_id,),
             ).fetchone()
             return str(row["claimed_at"]) if row else None
+
+    def record_chat_activity(
+        self, platform: str, chat_id: str, platform_user_id: str
+    ) -> int:
+        """Increment non-rain activity counter; returns new message_count."""
+        platform = (platform or "").strip()
+        chat_id = (chat_id or "").strip()
+        platform_user_id = (platform_user_id or "").strip()
+        if not platform or not chat_id or not platform_user_id:
+            return 0
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO chat_activity(platform, chat_id, platform_user_id, "
+                "message_count, first_seen_at, last_seen_at) "
+                "VALUES (?, ?, ?, 1, datetime('now'), datetime('now')) "
+                "ON CONFLICT(platform, chat_id, platform_user_id) DO UPDATE SET "
+                "message_count = chat_activity.message_count + 1, "
+                "last_seen_at = datetime('now')",
+                (platform, chat_id, platform_user_id),
+            )
+            row = conn.execute(
+                "SELECT message_count FROM chat_activity "
+                "WHERE platform = ? AND chat_id = ? AND platform_user_id = ?",
+                (platform, chat_id, platform_user_id),
+            ).fetchone()
+            return int(row["message_count"]) if row else 0
+
+    def chat_activity_count(
+        self, platform: str, chat_id: str, platform_user_id: str
+    ) -> int:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT message_count FROM chat_activity "
+                "WHERE platform = ? AND chat_id = ? AND platform_user_id = ?",
+                (platform, chat_id, platform_user_id),
+            ).fetchone()
+            return int(row["message_count"]) if row else 0
 
     def fund_rain(self, from_user_id: int, rain_user_id: int, amount: int) -> None:
         if amount <= 0:

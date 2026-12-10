@@ -25,8 +25,11 @@ Claims outside the allowlist are rejected. Funding and info may be used in DMs.
 
 - **Cooldown:** rolling **24 hours** from the last successful claim (`RAIN_COOLDOWN_SEC`), per `(platform, platform_user_id)`.
 - **Bots:** rejected (`is_bot`).
-- **No account-age gate** in v1.
-- **Telegram vs Matrix:** separate ledger identities → separate cooldowns.
+- **Channel activity gate:** claimer must have prior **non-rain** activity in that allowlisted chat (`RAIN_REQUIRE_CHAT_ACTIVITY`, default on; `RAIN_MIN_CHAT_MESSAGES`, default `1`). Counts:
+  - plain chat messages in the rain chat/room
+  - other tipbot commands there (`/tip`, `/help`, …) — **not** `/rain` itself
+- **Inactive denial:** public channel/room reply that the user has never been active; admins also get a DM when resolvable from `ADMIN_*`.
+- **Telegram vs Matrix:** separate ledger identities → separate cooldowns and activity counters.
 - **Paused:** admin pause blocks claims only (funding still allowed).
 
 ## Dynamic claim size
@@ -49,6 +52,8 @@ Defaults:
 | `RAIN_CLAIM_MIN_ATOMIC` | `0.1 PDC` | Floor |
 | `RAIN_CLAIM_MAX_ATOMIC` | `1 PDC` | Ceiling |
 | `RAIN_COOLDOWN_SEC` | `86400` | 24h |
+| `RAIN_REQUIRE_CHAT_ACTIVITY` | `1` | Require prior non-rain chat |
+| `RAIN_MIN_CHAT_MESSAGES` | `1` | Minimum activity count |
 
 Example: pool **10 PDC** → claim **1 PDC** (~10 claims at that size).
 
@@ -66,6 +71,7 @@ There is **no automatic channel announcement** when the pool is topped up; opera
 
 - System user: `platform=system`, `platform_user_id=rain`
 - Table `rain_claims` — audit + cooldown
+- Table `chat_activity` — per `(platform, chat_id, platform_user_id)` message counts
 - Ledger kinds: `rain_fund`, `rain_fund_in`, `rain_claim`, `rain_claim_out`
 - Meta flag `rain_paused`
 

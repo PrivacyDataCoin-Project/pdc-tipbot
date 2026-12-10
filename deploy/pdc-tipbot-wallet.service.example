@@ -13,6 +13,9 @@ ExecStart=/usr/local/bin/simplewallet \
   --wallet-file=/opt/pdc-tipbot/wallet/tipbot \
   --password-file=/etc/pdc-secrets/tipbot-wallet.pass \
   --daemon-address=127.0.0.1:19211 \
+  --daemon-transport=zmq \
+  --daemon-zmq-rpc=tcp://127.0.0.1:19112 \
+  --daemon-zmq-pub=tcp://127.0.0.1:19113 \
   --rpc-bind-ip=127.0.0.1 \
   --rpc-bind-port=19225 \
   --no-password-confirmation \

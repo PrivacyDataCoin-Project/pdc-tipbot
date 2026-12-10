@@ -10,6 +10,7 @@ from typing import Any, Optional
 import requests
 
 from tipbot.config import Settings
+from tipbot.daemon_rpc import DaemonRpcClient, DaemonRpcError
 
 logger = logging.getLogger("pdc-tipbot.wallet")
 
@@ -28,11 +29,19 @@ class Payment:
 
 
 class WalletClient:
-    """Talks to simplewallet RPC. Dry-run when URL is empty."""
+    """Talks to simplewallet HTTP RPC. Dry-run when URL is empty.
 
-    def __init__(self, settings: Settings) -> None:
+    Daemon calls (alias resolve, chain height) go through DaemonRpcClient (ZMQ by default).
+    """
+
+    def __init__(
+        self,
+        settings: Settings,
+        daemon: Optional[DaemonRpcClient] = None,
+    ) -> None:
         self.settings = settings
         self._session = requests.Session()
+        self.daemon = daemon or DaemonRpcClient(settings)
         self._dry_address = "pdcDRYRUNADDRESSPLACEHOLDER000000000000000000000000000000000000000000000000000000000"
 
     @property
@@ -102,26 +111,10 @@ class WalletClient:
         alias = raw[1:].strip().lower()
         if not alias:
             raise ValueError("empty alias")
-        url = f"{self.settings.daemon_rpc_url.rstrip('/')}/json_rpc"
-        payload = {
-            "jsonrpc": "2.0",
-            "id": 0,
-            "method": "get_alias_details",
-            "params": {"alias": alias},
-        }
         try:
-            resp = self._session.post(url, json=payload, timeout=30)
-            resp.raise_for_status()
-            data = resp.json()
-        except requests.RequestException as exc:
-            raise WalletError(f"alias resolve failed: {exc}") from exc
-        if data.get("error"):
-            raise WalletError(f"alias @{alias} not found")
-        details = (data.get("result") or {}).get("alias_details") or {}
-        address = str(details.get("address") or "")
-        if not address:
-            raise WalletError(f"alias @{alias} has no address")
-        return address
+            return self.daemon.get_alias_address(alias)
+        except DaemonRpcError as exc:
+            raise WalletError(str(exc)) from exc
 
     def transfer(self, address: str, amount_atomic: int, comment: str = "") -> str:
         if amount_atomic <= 0:
@@ -192,17 +185,9 @@ class WalletClient:
 
     def get_height(self) -> int:
         """Chain height from local daemon (wallet RPC has no reliable getheight)."""
-        if not self.enabled and not self.settings.daemon_rpc_url:
+        if not self.enabled and not self.daemon.enabled:
             return 0
-        url = f"{self.settings.daemon_rpc_url.rstrip('/')}/getinfo"
-        try:
-            resp = self._session.get(url, timeout=20)
-            resp.raise_for_status()
-            data = resp.json()
-            return int(data.get("height") or 0)
-        except (requests.RequestException, ValueError, TypeError) as exc:
-            logger.warning("daemon getinfo height failed: %s", exc)
-            return 0
+        return self.daemon.get_height()
 
     def get_unlocked_native(self) -> int:
         if not self.enabled:
