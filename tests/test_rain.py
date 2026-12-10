@@ -125,6 +125,8 @@ def test_rain_rejects_inactive_and_notifies(tmp_path: Path, monkeypatch) -> None
     )
     assert "never been active" in denied.text.lower()
     assert "denied" in denied.text.lower()
+    assert "reputation" in denied.text.lower()
+    assert "removed" in denied.text.lower()
     assert denied.tip_telegram_id == "99"
     assert denied.extra_notifies
     assert denied.extra_notifies[0][0] == "telegram"
