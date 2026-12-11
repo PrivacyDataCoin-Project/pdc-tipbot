@@ -77,7 +77,8 @@ def test_rain_fund_and_claim(tmp_path: Path, monkeypatch) -> None:
     rain = svc.db.get_rain_user()
     assert rain and rain.balance_atomic == 5 * ATOMIC
 
-    # Bob must have prior channel activity before claiming.
+    # Bob must have prior channel activity before claiming (min 2 messages).
+    svc.note_chat_activity("telegram", TG_CHAT, "2")
     svc.note_chat_activity("telegram", TG_CHAT, "2")
 
     claimed = svc.handle(
@@ -133,7 +134,8 @@ def test_rain_rejects_inactive_and_notifies(tmp_path: Path, monkeypatch) -> None
     assert denied.extra_notifies[0][1] == "1"
     assert "Rain blocked" in denied.extra_notifies[0][2]
 
-    # After chatting, claim succeeds.
+    # After chatting (2 messages), claim succeeds.
+    svc.note_chat_activity("telegram", TG_CHAT, "99")
     svc.note_chat_activity("telegram", TG_CHAT, "99")
     ok = svc.handle(
         "telegram",
@@ -176,6 +178,7 @@ def test_rain_rejects_wrong_chat_and_bots(tmp_path: Path, monkeypatch) -> None:
     )
     assert "Bot" in bot.text
 
+    svc.note_chat_activity("matrix", MX_ROOM, "@bob:privacydatacoin.com")
     svc.note_chat_activity("matrix", MX_ROOM, "@bob:privacydatacoin.com")
     mx_ok = svc.handle(
         "matrix",

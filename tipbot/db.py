@@ -100,6 +100,18 @@ CREATE TABLE IF NOT EXISTS chat_activity (
     PRIMARY KEY (platform, chat_id, platform_user_id)
 );
 
+-- Rain ban/whitelist: per-platform user restriction.
+-- is_banned = 1 -> banned from rain; is_banned = 0 -> explicitly whitelisted (overrides activity gate).
+CREATE TABLE IF NOT EXISTS rain_bans (
+    platform TEXT NOT NULL,
+    platform_user_id TEXT NOT NULL,
+    is_banned INTEGER NOT NULL CHECK (is_banned IN (0, 1)),
+    reason TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    created_by INTEGER REFERENCES users(id),
+    PRIMARY KEY (platform, platform_user_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_ledger_user ON ledger(user_id);
 CREATE INDEX IF NOT EXISTS idx_users_payment ON users(payment_id);
 CREATE INDEX IF NOT EXISTS idx_giveaways_open ON giveaways(status, platform, chat_id);
@@ -781,6 +793,60 @@ class Database:
                 (platform, chat_id, platform_user_id),
             ).fetchone()
             return int(row["message_count"]) if row else 0
+
+    # --- Rain bans / whitelist ---
+    def rain_ban_set(
+        self,
+        platform: str,
+        platform_user_id: str,
+        is_banned: bool,
+        reason: str = "",
+        created_by: Optional[int] = None,
+    ) -> None:
+        """Set or update ban/whitelist status for a user on a platform."""
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO rain_bans(platform, platform_user_id, is_banned, reason, created_by) "
+                "VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(platform, platform_user_id) DO UPDATE SET "
+                "is_banned = excluded.is_banned, reason = excluded.reason, created_at = datetime('now'), created_by = excluded.created_by",
+                (platform, platform_user_id, 1 if is_banned else 0, reason, created_by),
+            )
+
+    def rain_ban_get(self, platform: str, platform_user_id: str) -> Optional[dict]:
+        """Return ban row dict or None if not set."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT platform, platform_user_id, is_banned, reason, created_at, created_by "
+                "FROM rain_bans WHERE platform = ? AND platform_user_id = ?",
+                (platform, platform_user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def rain_ban_is_banned(self, platform: str, platform_user_id: str) -> bool:
+        """True if explicitly banned (is_banned=1). False if whitelisted (0) or not in table."""
+        row = self.rain_ban_get(platform, platform_user_id)
+        return bool(row and row["is_banned"] == 1)
+
+    def rain_ban_is_whitelisted(self, platform: str, platform_user_id: str) -> bool:
+        """True if explicitly whitelisted (is_banned=0)."""
+        row = self.rain_ban_get(platform, platform_user_id)
+        return bool(row and row["is_banned"] == 0)
+
+    def rain_ban_list(self, platform: Optional[str] = None, only_banned: bool = False) -> list[dict]:
+        """List all ban/whitelist entries. If only_banned=True, return only banned users."""
+        with self.connect() as conn:
+            if platform:
+                q = "SELECT platform, platform_user_id, is_banned, reason, created_at, created_by FROM rain_bans WHERE platform = ?"
+                params = (platform,)
+            else:
+                q = "SELECT platform, platform_user_id, is_banned, reason, created_at, created_by FROM rain_bans"
+                params = ()
+            if only_banned:
+                q += " AND is_banned = 1"
+            q += " ORDER BY platform, created_at DESC"
+            rows = conn.execute(q, params).fetchall()
+            return [dict(r) for r in rows]
 
     def fund_rain(self, from_user_id: int, rain_user_id: int, amount: int) -> None:
         if amount <= 0:
