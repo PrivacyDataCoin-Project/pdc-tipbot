@@ -839,7 +839,7 @@ class TipService:
         if last:
             lines.append(f"Your last claim: {last} UTC")
         lines.append(f"Top up: {p}rain fund <amount> or {p}rain deposit")
-        return CommandResult("\n".join(lines), private=True)
+        return CommandResult("\n".join(lines))
 
     def _cmd_rain_deposit(self, *, platform: str) -> CommandResult:
         rain = self.ensure_rain_pool()
@@ -931,9 +931,17 @@ class TipService:
                 return CommandResult(f"User {target_input} not found in tipbot database.")
             target_id = resolved.platform_user_id
 
+        # Helper: resolve display name for a platform_user_id
+        def _get_display(plat: str, puid: str) -> str:
+            u = self.db.get_user(plat, puid)
+            if u and u.display_name:
+                return u.display_name
+            return puid
+
         self.db.rain_ban_set(platform, target_id, True, reason, user.id)
+        display = _get_display(platform, target_id)
         return CommandResult(
-            f"User {target_input} ({target_id}) banned from rain on {platform}.\nReason: {reason}"
+            f"User {display} ({target_id}) banned from rain on {platform}.\nReason: {reason}"
         )
 
     def _cmd_rain_unban(
@@ -961,8 +969,9 @@ class TipService:
             target_id = resolved.platform_user_id
 
         self.db.rain_ban_set(platform, target_id, False, "", user.id)
+        display = _get_display(platform, target_id)
         return CommandResult(
-            f"User {target_input} ({target_id}) removed from rain ban list on {platform} (whitelisted)."
+            f"User {display} ({target_id}) removed from rain ban list on {platform} (whitelisted)."
         )
 
     def _cmd_rain_whitelist(
@@ -974,8 +983,16 @@ class TipService:
     ) -> CommandResult:
         if not self.settings.is_admin(platform, user.platform_user_id, display_name):
             return CommandResult("Admin only.")
+
+        # Helper: resolve display name for a platform_user_id
+        def _get_display(plat: str, puid: str) -> str:
+            u = self.db.get_user(plat, puid)
+            if u and u.display_name:
+                return u.display_name
+            return puid
+
         if len(args) < 1:
-            # No args → show whitelist
+            # No args → show whitelist with display names
             entries = self.db.rain_ban_list(platform, only_banned=False)
             whitelisted = [e for e in entries if e["is_banned"] == 0]
             if not whitelisted:
@@ -983,7 +1000,8 @@ class TipService:
             lines = [f"Rain whitelist ({platform}):"]
             for e in whitelisted:
                 reason = f" — {e['reason']}" if e["reason"] else ""
-                lines.append(f"  {e['platform_user_id']} [WHITELISTED]{reason}")
+                display = _get_display(platform, e['platform_user_id'])
+                lines.append(f"  {display} [WHITELISTED]{reason}")
             return CommandResult("\n".join(lines), private=True)
 
         target_input = args[0].strip()
@@ -997,8 +1015,10 @@ class TipService:
             target_id = resolved.platform_user_id
 
         self.db.rain_ban_set(platform, target_id, False, "admin whitelist", user.id)
+        # Show display name in confirmation
+        display = _get_display(platform, target_id)
         return CommandResult(
-            f"User {target_input} ({target_id}) whitelisted for rain on {platform} (overrides activity gate)."
+            f"User {display} ({target_id}) whitelisted for rain on {platform} (overrides activity gate)."
         )
 
     def _cmd_rain_banlist(
@@ -1009,6 +1029,14 @@ class TipService:
     ) -> CommandResult:
         if not self.settings.is_admin(platform, user.platform_user_id, display_name):
             return CommandResult("Admin only.")
+
+        # Helper: resolve display name for a platform_user_id
+        def _get_display(plat: str, puid: str) -> str:
+            u = self.db.get_user(plat, puid)
+            if u and u.display_name:
+                return u.display_name
+            return puid
+
         entries = self.db.rain_ban_list(platform, only_banned=True)
         if not entries:
             return CommandResult(f"No banned users for rain on {platform}.")
@@ -1016,7 +1044,8 @@ class TipService:
         for e in entries:
             status = "BANNED" if e["is_banned"] else "WHITELISTED"
             reason = f" — {e['reason']}" if e["reason"] else ""
-            lines.append(f"  {e['platform_user_id']} [{status}]{reason}")
+            display = _get_display(platform, e['platform_user_id'])
+            lines.append(f"  {display} [{status}]{reason}")
         return CommandResult("\n".join(lines), private=True)
 
     def _cmd_rain_claim(
