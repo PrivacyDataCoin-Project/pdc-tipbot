@@ -126,7 +126,7 @@ class Settings:
         not in ("0", "false", "no", "off")
     )
     rain_min_chat_messages: int = field(
-        default_factory=lambda: max(1, _env_int("RAIN_MIN_CHAT_MESSAGES", 1))
+        default_factory=lambda: max(2, _env_int("RAIN_MIN_CHAT_MESSAGES", 2))
     )
 
     def __post_init__(self) -> None:

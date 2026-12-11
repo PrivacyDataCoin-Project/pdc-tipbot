@@ -774,9 +774,23 @@ class TipService:
         if sub == "fund":
             return self._cmd_rain_fund(user, rest, platform=platform)
         if sub in ("pause", "resume"):
+            if not is_private:
+                return CommandResult("Use /rain pause|resume in DM with the bot.")
             return self._cmd_rain_admin(
                 user, platform, display_name, pause=(sub == "pause")
             )
+        if sub == "ban":
+            return self._cmd_rain_ban(user, platform, rest, display_name)
+        if sub == "unban":
+            return self._cmd_rain_unban(user, platform, rest, display_name)
+        if sub == "whitelist":
+            if not is_private:
+                return CommandResult("Use /rain whitelist in DM with the bot.")
+            return self._cmd_rain_whitelist(user, platform, rest, display_name)
+        if sub == "banlist":
+            if not is_private:
+                return CommandResult("Use /rain banlist in DM with the bot.")
+            return self._cmd_rain_banlist(user, platform, display_name)
         if sub in ("claim", "take"):
             return self._cmd_rain_claim(
                 user,
@@ -889,6 +903,122 @@ class TipService:
             "Rain claims paused." if pause else "Rain claims resumed."
         )
 
+    # --- Rain ban / whitelist admin commands ---
+    def _cmd_rain_ban(
+        self,
+        user: UserRow,
+        platform: str,
+        args: list[str],
+        display_name: str,
+    ) -> CommandResult:
+        if not self.settings.is_admin(platform, user.platform_user_id, display_name):
+            return CommandResult("Admin only.")
+        if len(args) < 2:
+            return CommandResult(
+                "Usage: /rain ban <@user|user_id> <reason>\n"
+                "Example: /rain ban @spammer spam bot"
+            )
+        target_input = args[0].strip()
+        reason = " ".join(args[1:]).strip()
+        if not target_input:
+            return CommandResult("Invalid target user.")
+
+        # Resolve @username to platform_user_id for Telegram
+        target_id = target_input
+        if platform == "telegram" and target_input.startswith("@"):
+            resolved = self.db.find_user_by_display("telegram", target_input)
+            if not resolved:
+                return CommandResult(f"User {target_input} not found in tipbot database.")
+            target_id = resolved.platform_user_id
+
+        self.db.rain_ban_set(platform, target_id, True, reason, user.id)
+        return CommandResult(
+            f"User {target_input} ({target_id}) banned from rain on {platform}.\nReason: {reason}"
+        )
+
+    def _cmd_rain_unban(
+        self,
+        user: UserRow,
+        platform: str,
+        args: list[str],
+        display_name: str,
+    ) -> CommandResult:
+        if not self.settings.is_admin(platform, user.platform_user_id, display_name):
+            return CommandResult("Admin only.")
+        if len(args) < 1:
+            return CommandResult(
+                "Usage: /rain unban <@user|user_id>\n"
+                "Example: /rain unban @ArqTras"
+            )
+        target_input = args[0].strip()
+
+        # Resolve @username to platform_user_id for Telegram
+        target_id = target_input
+        if platform == "telegram" and target_input.startswith("@"):
+            resolved = self.db.find_user_by_display("telegram", target_input)
+            if not resolved:
+                return CommandResult(f"User {target_input} not found in tipbot database.")
+            target_id = resolved.platform_user_id
+
+        self.db.rain_ban_set(platform, target_id, False, "", user.id)
+        return CommandResult(
+            f"User {target_input} ({target_id}) removed from rain ban list on {platform} (whitelisted)."
+        )
+
+    def _cmd_rain_whitelist(
+        self,
+        user: UserRow,
+        platform: str,
+        args: list[str],
+        display_name: str,
+    ) -> CommandResult:
+        if not self.settings.is_admin(platform, user.platform_user_id, display_name):
+            return CommandResult("Admin only.")
+        if len(args) < 1:
+            # No args → show whitelist
+            entries = self.db.rain_ban_list(platform, only_banned=False)
+            whitelisted = [e for e in entries if e["is_banned"] == 0]
+            if not whitelisted:
+                return CommandResult(f"No whitelisted users for rain on {platform}.")
+            lines = [f"Rain whitelist ({platform}):"]
+            for e in whitelisted:
+                reason = f" — {e['reason']}" if e["reason"] else ""
+                lines.append(f"  {e['platform_user_id']} [WHITELISTED]{reason}")
+            return CommandResult("\n".join(lines), private=True)
+
+        target_input = args[0].strip()
+
+        # Resolve @username to platform_user_id for Telegram
+        target_id = target_input
+        if platform == "telegram" and target_input.startswith("@"):
+            resolved = self.db.find_user_by_display("telegram", target_input)
+            if not resolved:
+                return CommandResult(f"User {target_input} not found in tipbot database.")
+            target_id = resolved.platform_user_id
+
+        self.db.rain_ban_set(platform, target_id, False, "admin whitelist", user.id)
+        return CommandResult(
+            f"User {target_input} ({target_id}) whitelisted for rain on {platform} (overrides activity gate)."
+        )
+
+    def _cmd_rain_banlist(
+        self,
+        user: UserRow,
+        platform: str,
+        display_name: str,
+    ) -> CommandResult:
+        if not self.settings.is_admin(platform, user.platform_user_id, display_name):
+            return CommandResult("Admin only.")
+        entries = self.db.rain_ban_list(platform, only_banned=True)
+        if not entries:
+            return CommandResult(f"No banned users for rain on {platform}.")
+        lines = [f"Rain ban list ({platform}):"]
+        for e in entries:
+            status = "BANNED" if e["is_banned"] else "WHITELISTED"
+            reason = f" — {e['reason']}" if e["reason"] else ""
+            lines.append(f"  {e['platform_user_id']} [{status}]{reason}")
+        return CommandResult("\n".join(lines), private=True)
+
     def _cmd_rain_claim(
         self,
         user: UserRow,
@@ -916,7 +1046,21 @@ class TipService:
             )
 
         who = (display_name or user.display_name or user.platform_user_id).strip()
-        if self.settings.rain_require_chat_activity:
+
+        # Ban / whitelist check
+        if self.db.rain_ban_is_banned(platform, user.platform_user_id):
+            logger.info(
+                "rain claim denied banned user=%s platform=%s",
+                user.platform_user_id, platform
+            )
+            return CommandResult(
+                f"{who} is banned from rain on this platform."
+            )
+
+        # Whitelisted users bypass activity gate
+        is_whitelisted = self.db.rain_ban_is_whitelisted(platform, user.platform_user_id)
+
+        if self.settings.rain_require_chat_activity and not is_whitelisted:
             need = self.settings.rain_min_chat_messages
             have = self.db.chat_activity_count(
                 platform, chat_id, user.platform_user_id
